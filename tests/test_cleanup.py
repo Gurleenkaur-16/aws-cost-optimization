@@ -1,7 +1,5 @@
 
 import unittest
-import io
-from contextlib import redirect_stdout
 from datetime import datetime, timezone, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -29,14 +27,21 @@ class SnapshotCleanupTests(unittest.TestCase):
             cleanup, "DRY_RUN", True
         ), patch.object(
             cleanup, "DELETE_ENABLED", False
-        ):
+        ), patch.object(
+            cleanup.logger, "info"
+        ) as mock_info, patch.object(
+            cleanup.logger, "warning"
+        ) as mock_warning:
 
-            output = io.StringIO()
+            result = cleanup.lambda_handler({}, None)
 
-            with redirect_stdout(output):
-                result = cleanup.lambda_handler({}, None)
+        logs = [
+            str(call)
+            for call in mock_info.call_args_list
+            + mock_warning.call_args_list
+        ]
 
-        return result, output.getvalue(), mock_ec2
+        return result, logs, mock_ec2
 
     def test_eligible_snapshot(self):
         snapshot = {
@@ -53,7 +58,10 @@ class SnapshotCleanupTests(unittest.TestCase):
 
         self.assertEqual(result["eligible"], 1)
         self.assertEqual(result["deleted"], 0)
-        self.assertIn("DRY RUN: Would delete", logs)
+        self.assertEqual(result["dry_run"], True)
+        self.assertTrue(
+            any("DRY RUN" in log for log in logs)
+        )
         mock_ec2.delete_snapshot.assert_not_called()
 
     def test_protected_snapshot(self):
@@ -72,7 +80,9 @@ class SnapshotCleanupTests(unittest.TestCase):
 
         self.assertEqual(result["eligible"], 0)
         self.assertEqual(result["skipped"], 1)
-        self.assertIn("protected by tag", logs)
+        self.assertTrue(
+            any("protected by tag" in log for log in logs)
+        )
         mock_ec2.describe_volumes.assert_not_called()
         mock_ec2.delete_snapshot.assert_not_called()
 
@@ -90,7 +100,9 @@ class SnapshotCleanupTests(unittest.TestCase):
 
         self.assertEqual(result["eligible"], 0)
         self.assertEqual(result["skipped"], 1)
-        self.assertIn("younger than 30 days", logs)
+        self.assertTrue(
+            any("younger than" in log for log in logs)
+        )
         mock_ec2.describe_volumes.assert_not_called()
         mock_ec2.delete_snapshot.assert_not_called()
 

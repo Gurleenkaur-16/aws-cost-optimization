@@ -1,8 +1,14 @@
 
 import os
+import logging
 import boto3
 from botocore.exceptions import ClientError
 from datetime import datetime, timezone, timedelta
+
+# ---------------- LOGGING CONFIGURATION ----------------
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 # ---------------- CONFIGURATION ----------------
 
@@ -44,10 +50,10 @@ def lambda_handler(event, context):
     skipped = 0
     errors = 0
 
-    print("Starting EBS snapshot cleanup scan...")
-    print(f"Minimum snapshot age: {MINIMUM_AGE_DAYS} days")
-    print(f"Dry run: {DRY_RUN}")
-    print(f"Deletion enabled: {DELETE_ENABLED}")
+    logger.info("Starting EBS snapshot cleanup scan")
+    logger.info("Minimum snapshot age: %s days", MINIMUM_AGE_DAYS)
+    logger.info("Dry run: %s", DRY_RUN)
+    logger.info("Deletion enabled: %s", DELETE_ENABLED)
 
     # Fetch all owned snapshots using pagination.
     paginator = ec2.get_paginator("describe_snapshots")
@@ -75,18 +81,19 @@ def lambda_handler(event, context):
 
             # Check snapshot age.
             if start_time > cutoff_date:
-                print(
-                    f"SKIPPED {snapshot_id}: "
-                    f"younger than {MINIMUM_AGE_DAYS} days."
+                logger.warning(
+                    "SKIPPED %s: younger than %s days.",
+                     snapshot_id,
+                     MINIMUM_AGE_DAYS
                 )
                 skipped += 1
                 continue
 
             # Do not delete snapshots without a known source volume.
             if not volume_id:
-                print(
-                    f"SKIPPED {snapshot_id}: "
-                    "source volume ID unavailable."
+                logger.warning(
+                    "SKIPPED %s: source volume ID unavailable.",
+                    snapshot_id
                 )
                 skipped += 1
                 continue
