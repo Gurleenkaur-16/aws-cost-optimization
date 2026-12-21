@@ -1,19 +1,19 @@
-
 import os
 import logging
 import boto3
 from botocore.exceptions import ClientError
 from datetime import datetime, timezone, timedelta
 
+
 # ---------------- LOGGING CONFIGURATION ----------------
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+
 # ---------------- CONFIGURATION ----------------
 
-# Read retention period from Lambda environment variable.
-# Default value is 30 days.
+# Default retention period: 30 days
 MINIMUM_AGE_DAYS = int(os.environ.get("MINIMUM_AGE_DAYS", "30"))
 
 # Safety switches
@@ -69,13 +69,19 @@ def lambda_handler(event, context):
 
             # Protect snapshots explicitly marked DoNotDelete=true.
             if tags.get(PROTECTED_TAG_KEY, "").lower() == PROTECTED_TAG_VALUE:
-                print(f"SKIPPED {snapshot_id}: protected by tag.")
+                logger.warning(
+                    "SKIPPED %s: protected by tag.",
+                    snapshot_id
+                )
                 skipped += 1
                 continue
 
             # Require explicit cleanup approval.
             if tags.get(REQUIRED_TAG_KEY, "").lower() != REQUIRED_TAG_VALUE:
-                print(f"SKIPPED {snapshot_id}: cleanup tag missing.")
+                logger.warning(
+                    "SKIPPED %s: cleanup tag missing.",
+                    snapshot_id
+                )
                 skipped += 1
                 continue
 
@@ -83,8 +89,8 @@ def lambda_handler(event, context):
             if start_time > cutoff_date:
                 logger.warning(
                     "SKIPPED %s: younger than %s days.",
-                     snapshot_id,
-                     MINIMUM_AGE_DAYS
+                    snapshot_id,
+                    MINIMUM_AGE_DAYS
                 )
                 skipped += 1
                 continue
@@ -107,17 +113,17 @@ def lambda_handler(event, context):
                 volumes = volume_response.get("Volumes", [])
 
                 if not volumes:
-                    print(
-                        f"SKIPPED {snapshot_id}: "
-                        "volume details unavailable."
+                    logger.warning(
+                        "SKIPPED %s: volume details unavailable.",
+                        snapshot_id
                     )
                     skipped += 1
                     continue
 
                 if volumes[0].get("Attachments"):
-                    print(
-                        f"SKIPPED {snapshot_id}: "
-                        "source volume is attached."
+                    logger.warning(
+                        "SKIPPED %s: source volume is attached.",
+                        snapshot_id
                     )
                     skipped += 1
                     continue
@@ -130,7 +136,10 @@ def lambda_handler(event, context):
                 if error_code == "InvalidVolume.NotFound":
                     reason = "source volume no longer exists"
                 else:
-                    print(f"ERROR checking {snapshot_id}: {error}")
+                    logger.exception(
+                        "ERROR checking snapshot %s",
+                        snapshot_id
+                    )
                     errors += 1
                     continue
 
@@ -138,29 +147,38 @@ def lambda_handler(event, context):
 
             # Both switches must permit deletion.
             if DRY_RUN or not DELETE_ENABLED:
-                print(
-                    f"DRY RUN: Would delete {snapshot_id} "
-                    f"because {reason}."
+                logger.info(
+                    "DRY RUN: Would delete %s because %s.",
+                    snapshot_id,
+                    reason
                 )
                 continue
 
             try:
                 ec2.delete_snapshot(SnapshotId=snapshot_id)
-                print(f"DELETED {snapshot_id}: {reason}.")
+
+                logger.info(
+                    "DELETED %s: %s.",
+                    snapshot_id,
+                    reason
+                )
                 deleted += 1
 
-            except ClientError as error:
-                print(f"ERROR deleting {snapshot_id}: {error}")
+            except ClientError:
+                logger.exception(
+                    "ERROR deleting snapshot %s",
+                    snapshot_id
+                )
                 errors += 1
 
     # Final execution summary.
-    print("---------- CLEANUP SUMMARY ----------")
-    print(f"Snapshots checked: {checked}")
-    print(f"Eligible for cleanup: {eligible}")
-    print(f"Snapshots deleted: {deleted}")
-    print(f"Snapshots skipped: {skipped}")
-    print(f"Errors: {errors}")
-    print("-------------------------------------")
+    logger.info("---------- CLEANUP SUMMARY ----------")
+    logger.info("Snapshots checked: %s", checked)
+    logger.info("Eligible for cleanup: %s", eligible)
+    logger.info("Snapshots deleted: %s", deleted)
+    logger.info("Snapshots skipped: %s", skipped)
+    logger.info("Errors: %s", errors)
+    logger.info("-------------------------------------")
 
     return {
         "checked": checked,
