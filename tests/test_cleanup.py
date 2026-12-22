@@ -10,6 +10,7 @@ class SnapshotCleanupTests(unittest.TestCase):
 
     def run_cleanup(self, snapshot):
         mock_ec2 = MagicMock()
+        mock_sns = MagicMock()
 
         mock_ec2.get_paginator.return_value.paginate.return_value = [
             {"Snapshots": [snapshot]}
@@ -19,19 +20,28 @@ class SnapshotCleanupTests(unittest.TestCase):
             "Volumes": [{"Attachments": []}]
         }
 
+        def mock_boto3_client(service):
+            if service == "ec2":
+                return mock_ec2
+            if service == "sns":
+                return mock_sns
+            raise ValueError(f"Unexpected AWS service: {service}")
+
         with patch.object(
-            cleanup.boto3, "client", return_value=mock_ec2
+            cleanup.boto3, "client", side_effect=mock_boto3_client
         ), patch.object(
             cleanup, "MINIMUM_AGE_DAYS", 30
         ), patch.object(
             cleanup, "DRY_RUN", True
         ), patch.object(
             cleanup, "DELETE_ENABLED", False
+        ), patch.object(
+            cleanup, "SNS_TOPIC_ARN", "arn:aws:sns:eu-west-1:123456789012:test-topic"
         ):
 
             result = cleanup.lambda_handler({}, None)
 
-        return result, mock_ec2
+        return result, mock_ec2, mock_sns
 
     def test_eligible_snapshot(self):
         snapshot = {
@@ -44,7 +54,7 @@ class SnapshotCleanupTests(unittest.TestCase):
             ]
         }
 
-        result, mock_ec2 = self.run_cleanup(snapshot)
+        result, mock_ec2, mock_sns = self.run_cleanup(snapshot)
 
         self.assertEqual(result["checked"], 1)
         self.assertEqual(result["eligible"], 1)
@@ -53,6 +63,7 @@ class SnapshotCleanupTests(unittest.TestCase):
         self.assertTrue(result["dry_run"])
 
         mock_ec2.delete_snapshot.assert_not_called()
+        mock_sns.publish.assert_called_once()
 
     def test_protected_snapshot(self):
         snapshot = {
@@ -66,7 +77,7 @@ class SnapshotCleanupTests(unittest.TestCase):
             ]
         }
 
-        result, mock_ec2 = self.run_cleanup(snapshot)
+        result, mock_ec2, mock_sns = self.run_cleanup(snapshot)
 
         self.assertEqual(result["checked"], 1)
         self.assertEqual(result["eligible"], 0)
@@ -75,6 +86,7 @@ class SnapshotCleanupTests(unittest.TestCase):
 
         mock_ec2.describe_volumes.assert_not_called()
         mock_ec2.delete_snapshot.assert_not_called()
+        mock_sns.publish.assert_called_once()
 
     def test_recent_snapshot(self):
         snapshot = {
@@ -86,7 +98,7 @@ class SnapshotCleanupTests(unittest.TestCase):
             ]
         }
 
-        result, mock_ec2 = self.run_cleanup(snapshot)
+        result, mock_ec2, mock_sns = self.run_cleanup(snapshot)
 
         self.assertEqual(result["checked"], 1)
         self.assertEqual(result["eligible"], 0)
@@ -95,6 +107,7 @@ class SnapshotCleanupTests(unittest.TestCase):
 
         mock_ec2.describe_volumes.assert_not_called()
         mock_ec2.delete_snapshot.assert_not_called()
+        mock_sns.publish.assert_called_once()
 
 
 if __name__ == "__main__":

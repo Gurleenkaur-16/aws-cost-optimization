@@ -15,6 +15,7 @@ logger.setLevel(logging.INFO)
 
 # Default retention period: 30 days
 MINIMUM_AGE_DAYS = int(os.environ.get("MINIMUM_AGE_DAYS", "30"))
+SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN")
 
 # Safety switches
 DRY_RUN = True
@@ -172,6 +173,8 @@ def lambda_handler(event, context):
                 errors += 1
 
     # Final execution summary.
+
+    # Final execution summary.
     logger.info("---------- CLEANUP SUMMARY ----------")
     logger.info("Snapshots checked: %s", checked)
     logger.info("Eligible for cleanup: %s", eligible)
@@ -179,6 +182,35 @@ def lambda_handler(event, context):
     logger.info("Snapshots skipped: %s", skipped)
     logger.info("Errors: %s", errors)
     logger.info("-------------------------------------")
+
+    # Send cleanup summary through Amazon SNS.
+    if SNS_TOPIC_ARN:
+        try:
+            sns = boto3.client("sns")
+
+            message = (
+                "EBS Snapshot Cleanup Report\n\n"
+                f"Snapshots checked: {checked}\n"
+                f"Eligible for cleanup: {eligible}\n"
+                f"Snapshots deleted: {deleted}\n"
+                f"Snapshots skipped: {skipped}\n"
+                f"Errors: {errors}\n"
+                f"Dry run: {DRY_RUN}"
+            )
+
+            sns.publish(
+                TopicArn=SNS_TOPIC_ARN,
+                Subject="EBS Snapshot Cleanup Report",
+                Message=message
+            )
+
+            logger.info("SNS notification sent successfully.")
+
+        except ClientError:
+            logger.exception("Failed to send SNS notification.")
+
+    else:
+        logger.warning("SNS_TOPIC_ARN environment variable is missing.")
 
     return {
         "checked": checked,
