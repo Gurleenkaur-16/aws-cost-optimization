@@ -1,4 +1,5 @@
 import os
+import json
 import logging
 import boto3
 from botocore.exceptions import ClientError
@@ -16,6 +17,7 @@ logger.setLevel(logging.INFO)
 # Default retention period: 30 days
 MINIMUM_AGE_DAYS = int(os.environ.get("MINIMUM_AGE_DAYS", "30"))
 SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN")
+S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME")
 
 # Safety switches
 DRY_RUN = True
@@ -173,9 +175,46 @@ def lambda_handler(event, context):
                 errors += 1
 
     # Final execution summary.
-
-    # Final execution summary.
     logger.info("---------- CLEANUP SUMMARY ----------")
+
+    # Generate and upload cleanup report to S3.
+    if S3_BUCKET_NAME:
+        try:
+            s3 = boto3.client("s3")
+
+            report = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "checked": checked,
+                "eligible": eligible,
+                "deleted": deleted,
+                "skipped": skipped,
+                "errors": errors,
+                "dry_run": DRY_RUN
+            }
+
+            report_key = (
+                f"cleanup-reports/cleanup-report-"
+                f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.json"
+            )
+
+            s3.put_object(
+                Bucket=S3_BUCKET_NAME,
+                Key=report_key,
+                Body=json.dumps(report, indent=4),
+                ContentType="application/json"
+            )
+
+            logger.info(
+                "S3 report uploaded successfully: %s",
+                report_key
+            )
+
+        except ClientError:
+            logger.exception("Failed to upload cleanup report to S3.")
+
+    else:
+        logger.warning("S3_BUCKET_NAME environment variable is missing.")
+
     logger.info("Snapshots checked: %s", checked)
     logger.info("Eligible for cleanup: %s", eligible)
     logger.info("Snapshots deleted: %s", deleted)
